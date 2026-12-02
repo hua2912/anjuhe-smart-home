@@ -1,0 +1,39 @@
+# 本机调试配置模板。复制为 application-local.yml 后填入自己的值，**不要提交真实文件**。
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/anjuhe?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&allowPublicKeyRetrieval=true&useSSL=false
+    username: anjuhe_app
+    password: "YOUR_MYSQL_PASSWORD"
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 5000
+
+# 简报大模型（OpenAI 兼容协议）。没有 key 时会自动回落规则模板。
+anjuhe:
+  llm:
+    enabled: false
+    base-url: https://api.deepseek.com
+    model: deepseek-chat
+    api-key: "YOUR_LLM_API_KEY"
+
+# 华为云 IoTDA（服务端订阅 + 阈值下发）
+# 应用侧 AK/SK 在控制台「我的凭证 → 访问密钥」创建；
+# AMQP access-key / access-code 在 IoTDA「接入凭证管理」生成，不是账号 AK/SK。
+huaweicloud:
+  iotda:
+    ak: "YOUR_HUAWEI_AK"
+    sk: "YOUR_HUAWEI_SK"
+    project-id: "YOUR_PROJECT_ID"
+    region: cn-north-4
+    instance-id: "YOUR_IOTDA_INSTANCE_ID"
+    amqp:
+      enabled: true
+      host: your-instance-id.st1.iotda-app.cn-north-4.myhuaweicloud.com
+      port: 5671
+      queue-name: anjuhe-server
+      access-key: "YOUR_AMQP_ACCESS_KEY"
+      access-code: "YOUR_AMQP_ACCESS_CODE"
+      instance-id: ""
+      use-ssl: true

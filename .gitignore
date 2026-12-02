@@ -1,0 +1,45 @@
+# ---- 通用 ----
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/
+
+# ---- 北向 App（DevEco Studio）----
+oh_modules/
+.hvigor/
+build/
+app/build/
+**/build/
+local.properties
+*.p12
+*.cer
+*.p7b
+*.keystore
+*.jks
+signing/
+
+# ---- 南向固件 ----
+out/
+*.o
+*.a
+*.elf
+*.map
+
+# ---- 服务端 ----
+target/
+logs/
+exports/
+
+# ---- 本地敏感配置 ----
+application-local.yml
+*.local.yml
+.env
+credentials*
+*KEY*.txt
+
+# ---- 编辑器/系统临时文件 ----
+*.swp
+*.swo
+*~

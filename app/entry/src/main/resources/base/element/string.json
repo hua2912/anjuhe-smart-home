@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "安居鹤 · 独居老人居家安全监测与应急辅助系统"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "安居鹤主界面"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "安居鹤"
+    },
+    {
+      "name": "perm_internet_reason",
+      "value": "用于从华为云 IoTDA 读取家中传感器的温湿度、可燃气体与门窗状态"
+    },
+    {
+      "name": "perm_netinfo_reason",
+      "value": "用于判断当前是否有网络，无网络时改用上次同步的数据"
+    }
+  ]
+}

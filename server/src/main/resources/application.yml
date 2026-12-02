@@ -1,0 +1,128 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: anjuhe-server
+  profiles:
+    active: local
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+
+app:
+  jwt:
+    # HS256 要求密钥 >= 32 字节；生产必须用环境变量覆盖
+    secret: ${JWT_SECRET:anjuhe-dev-secret-key-change-me-32bytes!}
+    ttl-seconds: 7200
+  demo:
+    # 演示环境固定验证码（生产接短信服务商）
+    sms-code: "123456"
+    # 首次启动若无账号，自动建演示账号 13800138000 并绑定这台设备
+    seed-enabled: true
+    device-id: demo_device_01
+
+anjuhe:
+  device:
+    # 多久没有上报算「离线」（秒）。
+    # 固件属性上报 10 秒一次，90 秒 ≈ 9 个上报周期：偶发丢包不会误判，掉电后一分半内变离线。
+    # ⚠️ device_shadow.online 是「粘性标记」，只有上报时才写 1，设备掉线不会自动变 0，
+    #    所以在线判定必须是 online=1 且 updated_at 在窗口内（见 DeviceRepo.onlinePredicate）。
+    offline-timeout-sec: 90
+  # 定时任务（com.anjuhe.server.job.*）
+  # ⚠️ cron 一律按 Asia/Shanghai 解释（Job 里显式写了 zone），服务器时区是 UTC 也不会跑偏
+  job:
+    # 离线扫描间隔：必须远小于 offline-timeout-sec。
+    # 原来 30 秒扫一次，90 秒超时后还要再等最多 30 秒才推 device.online.changed，
+    # 端到端最坏 120 秒。改成 10 秒后最坏 100 秒（查询很轻，只是扫一行影子）。
+    offline-scan-ms: 10000
+    # 启动后延迟一会再扫：刚启动时影子还是旧的，立刻扫会把所有设备误判成离线
+    offline-initial-delay-ms: 15000
+    # 每日简报：21:00（等当天数据齐全，早于这个点会漏掉夜间活动）
+    briefing-cron: "0 0 21 * * *"
+    # L1 清理：03:10（避开 03:00 的分区维护，两者抢同一张表会互相等锁）
+    retention-cron: "0 10 3 * * *"
+  # L1 原始采样保留期（FR-11.2）；alert_event / safety_log 是结论数据，不受这里影响
+  retention:
+    l1-days: 30
+    batch-size: 5000
+    max-batches: 50
+  # 外部独立人体传感器（方案 4）的「长时间无活动」判定（FR-4）
+  # 只在 device_sensor.source='EXT' 的 PRESENCE 上生效，板载 PIR 不参与
+  inactivity:
+    # 连续多久完全没活动算异常（分钟）。
+    # 真实建议 240（日间 4 小时）；答辩演示可临时改成 2，链路完全一样，只是窗口短。
+    minutes: 240
+    # 只在日间判：夜里睡觉本来就是长时间不动，按墙钟算会天天凌晨报警。
+    # 计时起点会被夹到当天 day-begin-hour 点，所以「夜里出事」仍能在上午被判出来。
+    day-begin-hour: 7
+    day-end-hour: 22
+    # 一分钟扫一次：判定窗口是小时级，扫太勤只有日志噪音
+    scan-ms: 60000
+    initial-delay-ms: 30000
+  # ⚠️ 这组阈值必须与固件一致，否则会出现「设备报了环境异常、服务端不认」的割裂。
+  #    唯一真源是固件：include/smart_home.h 的 TEMP_ALARM_C / TEMP_ALARM_LOW_C / HUMI_ALARM_PCT，
+  #    include/drv_mq2.h 的 GAS_ALARM_PPM。
+  #    当前是答辩演示档（35 / 0 / 60 / 500），规格值是 50 / 0 / 90 / 2000。
+  # 简报的大模型（FR-10，DeepSeek 兼容 OpenAI 协议）
+  # key 只从环境变量 / application-local.yml 注入，**不要写在这个文件里**（会进 git）
+  llm:
+    # 没有 key 时即使 enabled=true 也不会调用，直接走模板
+    enabled: ${ANJUHE_LLM_ENABLED:false}
+    base-url: ${ANJUHE_LLM_BASE_URL:https://api.deepseek.com}
+    model: ${ANJUHE_LLM_MODEL:deepseek-chat}
+    api-key: ${ANJUHE_LLM_API_KEY:}
+    # 单次生成超时：超时/报错一律回落到规则模板，绝不让家属看到空简报
+    timeout-sec: 15
+  alert:
+    temp-alarm-c: 40.0          # 温度上限（℃）
+    temp-alarm-low-c: 0.0       # 温度下限（℃），低于它也报 ENV_ABNORMAL
+    humi-alarm-pct: 80.0        # 湿度上限（%RH）
+    gas-alarm-ppm: 500.0        # 可燃气体上限（ppm）
+
+# ---------------------------------------------------------------------
+# 华为云 IoTDA 服务端订阅（AMQP）
+#
+# 数据链路：设备 --MQTT--> IoTDA --规则转发--> AMQP 队列 --> 本服务
+# 三个必填项缺一个就自动跳过启动，不影响 /api/mock/report 与其它接口。
+#   host       控制台「总览 → 接入信息 → AMQP 连接参数」里的接入地址（不带 amqps://）
+#   queue-name 控制台「服务端订阅 → AMQP → 队列」里建的队列名
+#   access-key / access-code  「接入凭证管理」生成的 8 位 / 32 位，**不是账号 AK/SK**
+# 真实值放 application-local.yml（已 gitignore），本文件只留占位。
+# ---------------------------------------------------------------------
+huaweicloud:
+  iotda:
+    # 应用侧 AK/SK：只用于「消息下发」（阈值），与下面的 amqp access-key 不是一回事
+    # 未配置时阈值只存期望值（status=QUEUED），不会假装下发成功
+    ak: ${HUAWEI_AK:}
+    sk: ${HUAWEI_SK:}
+    project-id: ${HUAWEI_PROJECT_ID:}
+    region: ${HUAWEI_REGION:cn-north-4}
+    # 实例 ID：标准版(st1)/专业版必填，填了就自动用实例专属域名
+    #   https://{instance-id}.st1.iotda-app.{region}.myhuaweicloud.com
+    # 留空则退回共享版 https://iotda.{region}.myhuaweicloud.com
+    # ⚠️ 拿共享版域名调标准版实例，会得到 403 IOTDA.000021「未订阅 IoTDA」这种误导报错
+    instance-id: ${HUAWEI_IOTDA_INSTANCE_ID:}
+    amqp:
+      enabled: ${IOTDA_AMQP_ENABLED:true}
+      host: ${IOTDA_AMQP_HOST:}
+      port: ${IOTDA_AMQP_PORT:5671}
+      virtual-host: ${IOTDA_AMQP_VHOST:/}
+      queue-name: ${IOTDA_AMQP_QUEUE:}
+      access-key: ${IOTDA_AMQP_ACCESS_KEY:}
+      access-code: ${IOTDA_AMQP_ACCESS_CODE:}
+      use-ssl: ${IOTDA_AMQP_SSL:true}
+      prefetch: 32
+      reconnect-delay-ms: 5000
+
+logging:
+  # 同时写文件：IDEA 控制台滚屏会丢历史，排查 AMQP 时直接看 logs/anjuhe.log
+  file:
+    name: logs/anjuhe.log
+  level:
+    com.anjuhe.server: info
+    # 排查 AMQP 收不到数据时开 debug：会打印被忽略的 resource / 非 alarm 消息
+    com.anjuhe.server.ingress: info
+    # qpid-jms 内部（连接建立/断开细节）
+    org.apache.qpid.jms: warn
+

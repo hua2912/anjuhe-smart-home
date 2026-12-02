@@ -1,0 +1,143 @@
+# =====================================================================
+# 安居鹤 · 北向服务器主配置（可提交进仓库的版本）
+#
+# 原则：本文件【不放任何真实密钥】。所有凭证走环境变量，
+#       本机调试用 application-local.yml 覆盖（该文件已被 .gitignore）。
+#       启动：java -jar app.jar --spring.profiles.active=local
+#
+# 值从哪取：见同目录 README.md 的对照表。
+# =====================================================================
+
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: anjuhe-server
+
+  profiles:
+    active: local          # 默认拉起 local，本地开发不用每次敲参数
+
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # characterEncoding / serverTimezone 必须带，否则中文与时间会出问题
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DB:anjuhe}?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${MYSQL_USER:anjuhe_app}
+    password: ${MYSQL_PASSWORD:}
+    type: com.alibaba.druid.pool.DruidDataSource
+    druid:
+      initial-size: 2
+      min-idle: 2
+      max-active: 10
+      validation-query: SELECT 1
+
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+    default-property-inclusion: non_null
+
+# ---------------------------------------------------------------------
+# 华为云 IoTDA（应用侧：服务端订阅 + 设备影子 + 下行命令）
+# ---------------------------------------------------------------------
+huaweicloud:
+  iotda:
+    region: cn-north-4
+    # 应用侧 API 接入地址，不带 https://
+    endpoint: iotda.cn-north-4.myhuaweicloud.com
+
+    # ⚠️ 账号级 AK/SK —— 能调你名下所有云服务，泄露等同账号被接管。
+    #    只能放在这里（服务端环境变量），绝不能进 App / 固件 / 前端。
+    ak: ${HUAWEI_AK:}
+    sk: ${HUAWEI_SK:}
+
+    # 项目 ID：控制台「我的凭证 → 项目列表」里 cn-north-4 那一行
+    project-id: ${HUAWEI_PROJECT_ID:}
+
+    # 演示设备：必须与固件 iot_identity.h 的 IOT_DEFAULT_DEVICE_ID 一致
+    # （固件出厂默认 = 这台；现场另写 rk2206_home_01 就用 local 覆盖）
+    default-device-id: ${HUAWEI_DEVICE_ID:demo_device_01}
+
+    # ---- 服务端订阅（主通道：实时消费设备上报）----
+    amqp:
+      enabled: ${HUAWEI_AMQP_ENABLED:true}
+      # ⚠️ 注意：这两个【不是】上面的账号 AK/SK，是 IoTDA 的「接入凭证」。
+      #    access-key 只有 8 位，access-code 32 位。
+      access-key: ${HUAWEI_AMQP_ACCESS_KEY:}
+      access-code: ${HUAWEI_AMQP_ACCESS_CODE:}
+      # host / queue-name 需先调「创建 AMQP 队列」接口或从控制台接入信息里取，
+      # 形如 xxxxxxxx.amqps.cn-north-4.myhuaweicloud.com
+      host: ${HUAWEI_AMQP_HOST:}
+      port: ${HUAWEI_AMQP_PORT:5671}
+      virtual-host: /
+      queue-name: ${HUAWEI_AMQP_QUEUE:anjuhe-server}
+      use-ssl: true
+      # 手工 ACK：落库成功后再 ack，避免消费端崩溃丢消息
+      manual-ack: true
+      reconnect-delay-ms: 5000
+
+    # ---- 兜底通道：AMQP 断线时轮询设备影子 ----
+    shadow-poll:
+      enabled: true
+      interval-ms: 30000
+      # AMQP 连着时就不轮询，避免重复入库
+      skip-when-amqp-alive: true
+
+# ---------------------------------------------------------------------
+# DeepSeek（只用于 FR-10 每日照护简报，Key 只在服务端）
+# ---------------------------------------------------------------------
+deepseek:
+  api-key: ${DEEPSEEK_API_KEY:}
+  base-url: https://api.deepseek.com
+  model: deepseek-chat
+  timeout-ms: 8000
+  max-retry: 1
+
+# ---------------------------------------------------------------------
+# 业务参数
+# ---------------------------------------------------------------------
+anjuhe:
+  # ⚠️ 这组阈值【必须与固件保持一致】，否则会出现
+  #   「设备报了环境异常、服务端不认」或反过来的割裂。
+  #   取值的唯一真源是固件：
+  #     include/smart_home.h  TEMP_ALARM_C / HUMI_ALARM_PCT
+  #     include/drv_mq2.h     GAS_ALARM_PPM
+  #   当前固件为答辩演示档（湿度 60 / 燃气 500），答辩后两边一起改回 90 / 2000。
+  alert:
+    # 温度是【双端】判定：t > temp-alarm-c 或 t < temp-alarm-low-c 都算异常。
+    # 低端对应固件 smart_home.h 的 TEMP_ALARM_LOW_C（现为 0.0℃，不是需求文档写的 10℃）。
+    temp-alarm-c: 35.0          # 固件演示值（规格 50.0）
+    temp-alarm-low-c: 0.0       # 固件演示值（低温阈值）
+    humi-alarm-pct: 60.0        # 固件演示值（规格 90.0）
+    gas-alarm-ppm: 500.0        # 固件演示值（规格 2000.0）
+    # 跌倒：设备端先语音询问，N 秒无应答才升级为正式告警并上报 fallStatus=ON
+    fall-confirm-seconds: 7
+    # 超过这个时长没收到任何上行 → 判设备离线
+    offline-seconds: 120
+    # 同一类告警的静默窗口，防止设备抖动反复推送
+    dedup-window-seconds: 300
+
+  # FR-11.2 数据生命周期：L1 原始采样滚动删除
+  retention:
+    raw-sample-days: 30
+    # 每天凌晨 3 点执行
+    cron: "0 0 3 * * ?"
+
+  # FR-10 每日简报：每晚 21:00 生成
+  briefing:
+    cron: "0 0 21 * * ?"
+    enabled: true
+
+  # 本地模拟网关（无云凭证 / 断网时也能演示）
+  local-gateway:
+    enabled: false
+    port: 1883
+    topic-prefix: "$oc/devices"
+
+logging:
+  level:
+    root: INFO
+    com.anjuhe: DEBUG
+    # 排查 AMQP 连不上时临时开到 DEBUG，会打印收包原文
+    com.anjuhe.ingress.IotDaAmqpListener: DEBUG

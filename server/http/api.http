@@ -1,0 +1,143 @@
+### 安居鹤 · 北向服务端 冒烟测试
+### 用法：IDEA 里点每段上方的 ▶ 逐个跑；第 2 段会自动把 token 存进全局变量，
+###       后面所有请求直接用 {{token}}，不用手动复制。
+
+### 0. 健康检查（不需 token）
+GET http://localhost:8080/api/health
+
+### 1. 发验证码（演示环境固定 123456，60 秒内只能发一次）
+POST http://localhost:8080/api/auth/send-code
+Content-Type: application/json
+
+{
+  "phone": "13800138000"
+}
+
+### 2. 验证码登录 —— 先跑这段，token 会被自动保存
+# @name login
+POST http://localhost:8080/api/auth/verify
+Content-Type: application/json
+
+{
+  "phone": "13800138000",
+  "code": "123456"
+}
+
+> {% client.global.set("token", response.body.token); %}
+
+### 3. 我的信息（能看到绑定的设备和角色）
+GET http://localhost:8080/api/users/me
+Authorization: Bearer {{token}}
+
+### 4. 设备列表
+GET http://localhost:8080/api/devices
+Authorization: Bearer {{token}}
+
+### 5. 模拟上报：一切正常（全链路先走通）
+POST http://localhost:8080/api/mock/report
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "deviceId": "demo_device_01",
+  "temperature": 24.6,
+  "humidity": 55.1,
+  "illumination": 320,
+  "gas": 12.4,
+  "presence": "ON",
+  "accelX": 0.03,
+  "accelY": -0.02,
+  "accelZ": 1.00,
+  "fallStatus": "OFF",
+  "k3Status": "OFF",
+  "doorStatus": "OFF"
+}
+
+### 6. 实时影子（sensors 里应能看到含 doorStatus 的 12 项）
+GET http://localhost:8080/api/devices/demo_device_01/shadow
+Authorization: Bearer {{token}}
+
+### 7. 模拟上报：温度超上限 35℃（应生成 ENV_ABNORMAL，level 2）
+POST http://localhost:8080/api/mock/report
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "deviceId": "demo_device_01",
+  "temperature": 36.5,
+  "humidity": 55.1,
+  "gas": 12.4,
+  "doorStatus": "OFF"
+}
+
+### 8. 模拟上报：温度低于 0℃（固件是双端判定，同样应报 ENV_ABNORMAL）
+POST http://localhost:8080/api/mock/report
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "deviceId": "demo_device_01",
+  "temperature": -2.0,
+  "humidity": 55.1,
+  "gas": 12.4
+}
+
+### 9. 模拟上报：跌倒（应生成 FALL，level 3，并 WS 推给监护人）
+POST http://localhost:8080/api/mock/report
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "deviceId": "demo_device_01",
+  "temperature": 24.6,
+  "humidity": 55.1,
+  "gas": 12.4,
+  "accelX": 0.32,
+  "accelY": 3.81,
+  "accelZ": 1.02,
+  "fallStatus": "ON",
+  "doorStatus": "ON"
+}
+
+### 10. 告警列表（游标分页，按 receivedAt 倒序）
+GET http://localhost:8080/api/devices/demo_device_01/events?limit=20
+Authorization: Bearer {{token}}
+
+### 11. 告警详情（把 id 换成第 10 段返回的某个 id）
+GET http://localhost:8080/api/events/1
+Authorization: Bearer {{token}}
+
+### 12. ACK「我这就联系」（不改终态）
+POST http://localhost:8080/api/events/1/ack
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "note": "已打电话，正在赶过去"
+}
+
+### 13. CLEAR「填写处置结果」（result 必填，5 选 1）
+POST http://localhost:8080/api/events/1/clear
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "result": "FALSE_ALARM",
+  "remark": "老人说只是东西掉了"
+}
+
+### 14. 安全日志（闭环后应多一条）
+GET http://localhost:8080/api/devices/demo_device_01/logs
+Authorization: Bearer {{token}}
+
+### 15. 手动生成今日简报（模板兜底，没配 DeepSeek key 也能出）
+POST http://localhost:8080/api/devices/demo_device_01/briefing/generate
+Authorization: Bearer {{token}}
+
+### 16. 读简报
+GET http://localhost:8080/api/devices/demo_device_01/briefing
+Authorization: Bearer {{token}}
+
+### 17. 基线（只读，无开关）
+GET http://localhost:8080/api/devices/demo_device_01/baseline
+Authorization: Bearer {{token}}
